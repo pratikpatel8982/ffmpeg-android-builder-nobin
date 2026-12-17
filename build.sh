@@ -117,12 +117,16 @@ OPUS_LIB=${OPUS_PREBUILT}/lib/${ABI}
 OPENSSL_PREBUILT=$($READLINK -f ../prebuilt/openssl)
 OPENSSL_LIB=${OPENSSL_PREBUILT}/dist-${ABI}/lib
 
+LIBXML2_PREBUILT=$($READLINK -f ../prebuilt/libxml2)
+LIBXML2_LIB=${LIBXML2_PREBUILT}/lib/${ABI}
+
 LIBMYSOFA_PREBUILT=$($READLINK -f ../prebuilt/libmysofa)
 LIBMYSOFA_LIB=${LIBMYSOFA_PREBUILT}/lib/${ABI}
 
 echo "dav1d dir is at ${DAV1D_DIR}"
 echo "libopus dir is at ${OPUS_DIR}"
 echo "openssl dir is at ${OPENSSL_PREBUILT}"
+echo "libxml2 dir is at ${LIBXML2_PREBUILT}"
 
 pushd "${FFMPEG_DIR}"
 
@@ -142,7 +146,23 @@ CROSS_PREFIX="${CROSS_DIR}/bin/${ARCH_TRIPLET}"
 
 mkdir -p "${PREBUILT_DIR}/dist-${FLAVOR}-${ABI}"
 
-export PKG_CONFIG_LIBDIR=${LOCAL_PATH}:${OPENSSL_PREBUILT}/dist-${ABI}/lib/pkgconfig
+# libxml2 (static) is found through its pkg-config file; the DASH demuxer needs it.
+# The libxml-2.0.pc shipped in prebuilt-libxml2 was generated on another machine: it carries that machine's
+# absolute prefix and "Requires: zlib" (no zlib.pc is on this isolated search path), so use a copy with the
+# prefix fixed and zlib passed as -lz (zlib is part of the NDK sysroot).
+LIBXML2_PC_DIR="${FFMPEG_DIR}/avp-pkgconfig"
+mkdir -p "${LIBXML2_PC_DIR}"
+if ! $SED -E -e "s#^prefix=.*#prefix=${LIBXML2_PREBUILT}#" \
+             -e "s#^libdir=.*#libdir=${LIBXML2_LIB}#" \
+             -e '/^Requires:/d' \
+             -e 's#^(Libs:.*)$#\1 -lz#' \
+             "${LIBXML2_LIB}/pkgconfig/libxml-2.0.pc" > "${LIBXML2_PC_DIR}/libxml-2.0.pc"; then
+  echo "ERROR: cannot read ${LIBXML2_LIB}/pkgconfig/libxml-2.0.pc (is libxml2 built for ${ABI}?)" >&2
+  popd
+  rm -Rf "${FFMPEG_DIR}"
+  exit 1
+fi
+export PKG_CONFIG_LIBDIR=${LOCAL_PATH}:${OPENSSL_PREBUILT}/dist-${ABI}/lib/pkgconfig:${LIBXML2_PC_DIR}
 
 ./configure --cross-prefix="${CROSS_PREFIX}-" \
             --cc="${CROSS_DIR}/bin/${CLANG_TRIPLET}${ANDROID_API}-clang" \
@@ -156,8 +176,8 @@ export PKG_CONFIG_LIBDIR=${LOCAL_PATH}:${OPENSSL_PREBUILT}/dist-${ABI}/lib/pkgco
             --enable-cross-compile --target-os=android \
             --prefix="${PREBUILT_DIR}/dist-${FLAVOR}-${ABI}" \
             --arch="${ARCH}" ${ARCH_CONFIG_OPT} \
-            --extra-cflags="${ARCH_CFLAGS} -fPIC -fPIE -DPIC -I${DAV1D_DIR}/dav1d/include -I${DAV1D_PREBUILT}/include -I${DAV1D_PREBUILT}/include/dav1d -I${OPUS_PREBUILT}/include -I${OPUS_PREBUILT}/include/opus -I${OPUS_DIR}/opus/include -I${OPENSSL_PREBUILT}/dist-${ABI}/include -I${LIBMYSOFA_PREBUILT}/include" \
-            --extra-ldflags="${ARCH_LDFLAGS} -fPIE -pie -L${DAV1D_LIB} -L${OPUS_LIB} -L${OPENSSL_LIB} -L${LIBMYSOFA_LIB}" \
+            --extra-cflags="${ARCH_CFLAGS} -fPIC -fPIE -DPIC -I${DAV1D_DIR}/dav1d/include -I${DAV1D_PREBUILT}/include -I${DAV1D_PREBUILT}/include/dav1d -I${OPUS_PREBUILT}/include -I${OPUS_PREBUILT}/include/opus -I${OPUS_DIR}/opus/include -I${OPENSSL_PREBUILT}/dist-${ABI}/include -I${LIBMYSOFA_PREBUILT}/include -I${LIBXML2_PREBUILT}/include" \
+            --extra-ldflags="${ARCH_LDFLAGS} -fPIE -pie -L${DAV1D_LIB} -L${OPUS_LIB} -L${OPENSSL_LIB} -L${LIBMYSOFA_LIB} -L${LIBXML2_LIB}" \
             --enable-shared --disable-static --disable-symver --disable-doc \
             ${CONFIG_LIBAV} > "${PREBUILT_DIR}/dist-${FLAVOR}-${ABI}/configure.log"
 make -j${CORES} install
